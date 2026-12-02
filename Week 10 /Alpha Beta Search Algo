@@ -1,0 +1,114 @@
+import math
+
+
+class Node:
+
+    def __init__(self, name, children=None, value=None):
+        self.name = name
+        self.children = children if children is not None else []
+        self.value = value
+
+    def is_terminal(self):
+        return len(self.children) == 0
+
+
+def alpha_beta_search(root):
+    """Entry point matching the pseudocode on Slide 6."""
+    alpha = -math.inf
+    beta = math.inf
+    pruned_edges = []
+
+    best_val, best_path = max_value(root, alpha, beta, pruned_edges)
+    return best_val, best_path, pruned_edges
+
+
+def max_value(node, alpha, beta, pruned_edges):
+    if node.is_terminal():
+        return node.value, [node.name]
+
+    v = -math.inf
+    best_path = []
+
+    for idx, child in enumerate(node.children):
+        child_val, child_path = min_value(child, alpha, beta, pruned_edges)
+
+        if child_val > v:
+            v = child_val
+            best_path = [node.name] + child_path
+
+        # Pruning check: if v >= beta, prune remaining siblings
+        if v >= beta:
+            for remaining in node.children[idx + 1 :]:
+                pruned_edges.append(
+                    f"{node.name} -> {remaining.name} (alpha={alpha}, beta={beta})"
+                )
+            return v, best_path
+
+        alpha = max(alpha, v)
+
+    return v, best_path
+
+
+def min_value(node, alpha, beta, pruned_edges):
+    if node.is_terminal():
+        return node.value, [node.name]
+
+    v = math.inf
+    best_path = []
+
+    for idx, child in enumerate(node.children):
+        child_val, child_path = max_value(child, alpha, beta, pruned_edges)
+
+        if child_val < v:
+            v = child_val
+            best_path = [node.name] + child_path
+
+        # Pruning check: if v <= alpha, prune remaining siblings
+        if v <= alpha:
+            for remaining in node.children[idx + 1 :]:
+                pruned_edges.append(
+                    f"{node.name} -> {remaining.name} (alpha={alpha}, beta={beta})"
+                )
+            return v, best_path
+
+        beta = min(beta, v)
+
+    return v, best_path
+
+
+# ==========================================================
+# Construct the Exact Game Tree from the Observation Book Slide
+# ==========================================================
+# Level 3: Leaf Nodes (left to right)
+L1 = Node("Leaf(10)", value=10)
+L2 = Node("Leaf(9)", value=9)
+L3 = Node("Leaf(14)", value=14)
+L4 = Node("Leaf(18)", value=18)
+L5 = Node("Leaf(5)", value=5)
+L6 = Node("Leaf(4)", value=4)
+L7 = Node("Leaf(50)", value=50)
+L8 = Node("Leaf(3)", value=3)
+
+# Level 2: MAX Nodes
+M1 = Node("MAX_1", children=[L1, L2])  # Evaluates to 10
+M2 = Node("MAX_2", children=[L3, L4])  # Evaluates to 14 (Leaf(18) pruned!)
+M3 = Node("MAX_3", children=[L5, L6])  # Evaluates to 5
+M4 = Node("MAX_4", children=[L7, L8])  # Entire subtree pruned!
+
+# Level 1: MIN Nodes
+N1 = Node("MIN_1", children=[M1, M2])  # Evaluates to 10
+N2 = Node("MIN_2", children=[M3, M4])  # Evaluates to 5 (MAX_4 pruned!)
+
+# Level 0: Root MAX Node
+root = Node("ROOT_MAX", children=[N1, N2])  # Evaluates to 10
+
+# Run Alpha-Beta Search
+optimal_value, optimal_path, pruned = alpha_beta_search(root)
+
+print("=== ALPHA-BETA PRUNING RESULT ===")
+print(f"Optimal Value at Root : {optimal_value}")
+print(f"Optimal Path          : {' -> '.join(optimal_path)}")
+print("\n=== PRUNED BRANCHES (CUTOFFS) ===")
+for edge in pruned:
+    print(f"Pruned: {edge}")
+print("Ayush Shrivastava 1WA24CS076")
