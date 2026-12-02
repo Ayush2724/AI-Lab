@@ -1,0 +1,366 @@
+import re
+
+# ==========================================================
+# PART 1: FOL TO CNF CONVERTER
+# ==========================================================
+
+def drop_quantifiers(expr):
+    return re.sub(r"^forall\s+[a-z,\s]+:\s*", "", expr)
+
+
+def eliminate_implication(expr):
+    if "->" in expr:
+        lhs, rhs = expr.split("->", 1)
+        return f"~({lhs.strip()}) v ({rhs.strip()})"
+    return expr
+
+
+def move_negation_inward(expr):
+    pattern = r"~\((~?\w+\([^()]*\))\s*\^\s*(~?\w+\([^()]*\))\)"
+
+    def negate(lit):
+        return lit[1:] if lit.startswith("~") else "~" + lit
+
+    expr = re.sub(
+        pattern,
+        lambda m: negate(m.group(1)) + " v " + negate(m.group(2)),
+        expr
+    )
+
+    expr = re.sub(r"\((~?\w+\([^()]*\))\)", r"\1", expr)
+    return expr.replace("~~", "")
+
+
+def convert_to_cnf(statements):
+    cnf_clauses = []
+
+    print("=" * 65)
+    print("PART 1: ORIGINAL STATEMENTS -> FOL -> CNF")
+    print("=" * 65)
+
+    for idx, item in enumerate(statements, 1):
+        print(f"\nPremise {idx}: {item['english']}")
+
+        current = item["fol"]
+        print("Initial FOL:", current)
+
+        result = drop_quantifiers(current)
+        if result != current:
+            print("Rule: Drop Universal Quantifier")
+            print("=>", result)
+        current = result
+
+        result = eliminate_implication(current)
+        if result != current:
+            print("Rule: Implication Elimination")
+            print("=>", result)
+        current = result
+
+        result = move_negation_inward(current)
+        if result != current:
+            print("Rule: De Morgan's Law / Parentheses Simplification")
+            print("=>", result)
+        current = result
+
+        clauses = current.split(" ^ ")
+
+        if len(clauses) > 1:
+            print("Rule: Conjunction Elimination")
+
+        for clause in clauses:
+            literals = [
+                lit.strip() for lit in clause.split(" v ")
+            ]
+            cnf_clauses.append(literals)
+            print("Final CNF:", clause.strip())
+
+        print("-" * 65)
+
+    return cnf_clauses
+
+
+# ==========================================================
+# PART 2: UNIFICATION AND RESOLUTION
+# ==========================================================
+
+def is_variable(term):
+    return isinstance(term, str) and term[0].islower()
+
+
+def parse_literal(lit):
+    lit = lit.strip()
+    neg = "~" if lit.startswith("~") else ""
+
+    if neg:
+        lit = lit[1:]
+
+    pred, args = lit.split("(", 1)
+    args = tuple(arg.strip() for arg in args[:-1].split(","))
+
+    return neg, pred, args
+
+
+def format_literal(lit):
+    return f"{lit[0]}{lit[1]}({', '.join(lit[2])})"
+
+
+def format_clause(clause):
+    if not clause:
+        return "NIL (Empty Clause)"
+
+    return " v ".join(format_literal(lit) for lit in clause)
+
+
+def unify_var(var, x, theta):
+    if var in theta:
+        return unify(theta[var], x, theta)
+
+    if x in theta:
+        return unify(var, theta[x], theta)
+
+    theta = theta.copy()
+    theta[var] = x
+
+    return theta
+
+
+def unify(x, y, theta):
+    if theta is None:
+        return None
+
+    if x == y:
+        return theta
+
+    if is_variable(x):
+        return unify_var(x, y, theta)
+
+    if is_variable(y):
+        return unify_var(y, x, theta)
+
+    if isinstance(x, tuple) and isinstance(y, tuple):
+        if len(x) != len(y):
+            return None
+
+        for a, b in zip(x, y):
+            theta = unify(a, b, theta)
+
+            if theta is None:
+                return None
+
+        return theta
+
+    return None
+
+
+def substitute(clause, theta):
+    new_clause = []
+
+    for neg, pred, args in clause:
+        new_args = []
+
+        for arg in args:
+            while arg in theta:
+                arg = theta[arg]
+
+            new_args.append(arg)
+
+        lit = (neg, pred, tuple(new_args))
+
+        if lit not in new_clause:
+            new_clause.append(lit)
+
+    return new_clause
+
+
+def standardize_variables(clause, suffix):
+    return [
+        (
+            neg,
+            pred,
+            tuple(
+                arg + suffix if is_variable(arg) else arg
+                for arg in args
+            )
+        )
+        for neg, pred, args in clause
+    ]
+
+
+def resolve(ci, cj):
+    cj = standardize_variables(cj, "_r")
+    resolvents = []
+
+    for i, lit_i in enumerate(ci):
+        for j, lit_j in enumerate(cj):
+
+            if lit_i[1] == lit_j[1] and lit_i[0] != lit_j[0]:
+
+                theta = unify(lit_i[2], lit_j[2], {})
+
+                if theta is not None:
+                    remaining = (
+                        ci[:i] + ci[i + 1:]
+                        + cj[:j] + cj[j + 1:]
+                    )
+
+                    resolvent = substitute(remaining, theta)
+
+                    resolvents.append(
+                        (resolvent, theta, lit_i, lit_j)
+                    )
+
+    return resolvents
+
+
+def clause_key(clause):
+    variables = {}
+    normalized = []
+
+    for neg, pred, args in sorted(clause):
+        new_args = []
+
+        for arg in args:
+            if is_variable(arg):
+                if arg not in variables:
+                    variables[arg] = f"v{len(variables)}"
+
+                arg = variables[arg]
+
+            new_args.append(arg)
+
+        normalized.append((neg, pred, tuple(new_args)))
+
+    return frozenset(normalized)
+
+
+def prove_by_resolution(cnf_clauses, goal_english, goal_fol):
+
+    print("\n" + "=" * 65)
+    print("PART 2: GOAL NEGATION AND RESOLUTION PROOF")
+    print("=" * 65)
+
+    neg_goal_str = "~" + goal_fol
+
+    print("\nGoal (English):", goal_english)
+    print("Goal (FOL):", goal_fol)
+    print("Rule: Proof by Refutation")
+    print("Negated Goal:", neg_goal_str)
+
+    kb = [
+        [parse_literal(lit) for lit in clause]
+        for clause in cnf_clauses
+    ]
+
+    neg_goal = [parse_literal(neg_goal_str)]
+
+    print("\nKnowledge Base Clauses:")
+
+    for idx, clause in enumerate(kb, 1):
+        print(f"C{idx}: {format_clause(clause)}")
+
+    print(
+        f"C{len(kb) + 1}: "
+        f"{format_clause(neg_goal)} [Negated Goal]"
+    )
+
+    support = [neg_goal]
+    seen = {clause_key(c) for c in kb + support}
+    step = 1
+
+    print("\n--- Resolution Derivation Steps ---")
+
+    while support:
+
+        current = support.pop(0)
+
+        for kb_clause in kb[:]:
+
+            for resolvent, theta, lit_i, lit_j in resolve(
+                current, kb_clause
+            ):
+
+                key = clause_key(resolvent)
+
+                if key in seen:
+                    continue
+
+                print(f"\nStep {step}:")
+                print("Clause 1:", format_clause(current))
+                print("Clause 2:", format_clause(kb_clause))
+
+                print(
+                    "Rule: Binary Resolution on",
+                    format_literal(lit_i),
+                    "and",
+                    format_literal(lit_j)
+                )
+
+                if theta:
+                    print("Unification:", theta)
+
+                print(
+                    "Derived Resolvent:",
+                    format_clause(resolvent)
+                )
+
+                step += 1
+
+                if not resolvent:
+                    print("\n" + "=" * 65)
+                    print("RESULT: Derived NIL (Empty Clause).")
+                    print("Hence PROVEN:", goal_english)
+                    print("=" * 65)
+                    return True
+
+                seen.add(key)
+                support.append(resolvent)
+
+        kb.append(current)
+
+    print("\nRESULT: Could not prove the goal.")
+    return False
+
+
+# ==========================================================
+# MAIN EXECUTION
+# ==========================================================
+
+if __name__ == "__main__":
+
+    case_study_premises = [
+        {
+            "english": "John likes all kinds of food.",
+            "fol": "forall x: Food(x) -> Likes(John, x)"
+        },
+        {
+            "english": "Apple and vegetables are food.",
+            "fol": "Food(Apple) ^ Food(Vegetables)"
+        },
+        {
+            "english": "Anything anyone eats and is not killed is food.",
+            "fol": "forall x, y: Eats(y, x) ^ ~Killed(y) -> Food(x)"
+        },
+        {
+            "english": "Anil eats peanuts and is still alive.",
+            "fol": "Eats(Anil, Peanuts) ^ Alive(Anil)"
+        },
+        {
+            "english": "Harry eats everything that Anil eats.",
+            "fol": "forall x: Eats(Anil, x) -> Eats(Harry, x)"
+        },
+        {
+            "english": "Anyone who is alive is not killed.",
+            "fol": "forall x: Alive(x) -> ~Killed(x)"
+        }
+    ]
+
+    cnf_clauses = convert_to_cnf(case_study_premises)
+
+    goal_english = "John likes peanuts."
+    goal_fol = "Likes(John, Peanuts)"
+
+    prove_by_resolution(
+        cnf_clauses,
+        goal_english,
+        goal_fol
+    )
